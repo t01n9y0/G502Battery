@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '1.3.1',
+    [string]$Version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'release-version.txt') -Raw).Trim(),
     [string]$Repository = '',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist')
 )
@@ -41,7 +41,8 @@ namespace G502Battery
         '/reference:System.Windows.Forms.dll','/reference:System.Runtime.Serialization.dll','/reference:System.Xml.dll',
         "/reference:$wpf\WindowsBase.dll","/reference:$wpf\UIAutomationClient.dll","/reference:$wpf\UIAutomationTypes.dll")
     $executable = Join-Path $output 'G502Battery.exe'
-    & $compiler /nologo /target:winexe /platform:anycpu /unsafe+ /optimize+ /warnaserror+ /codepage:65001 "/win32manifest:$manifest" "/out:$executable" @references @source $info
+    $icon = Join-Path $PSScriptRoot 'assets/G502Battery.ico'
+    & $compiler /nologo /target:winexe /platform:anycpu /unsafe+ /optimize+ /warnaserror+ /codepage:65001 "/win32manifest:$manifest" "/win32icon:$icon" "/out:$executable" @references @source $info
     if ($LASTEXITCODE -ne 0) { throw "C# compilation failed with exit code $LASTEXITCODE." }
     Get-Item -LiteralPath $executable
 } finally {

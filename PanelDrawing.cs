@@ -18,6 +18,11 @@ namespace G502Battery
                 case PanelAppearance.Light: return Color.FromArgb(244, 246, 250);
                 case PanelAppearance.Mint: return Color.FromArgb(17, 54, 47);
                 case PanelAppearance.Compact: return Color.FromArgb(19, 22, 27);
+                case PanelAppearance.Navy: return Color.FromArgb(19, 39, 70);
+                case PanelAppearance.Sand: return Color.FromArgb(251, 235, 206);
+                case PanelAppearance.Lavender: return Color.FromArgb(235, 227, 251);
+                case PanelAppearance.Coral: return Color.FromArgb(255, 222, 214);
+                case PanelAppearance.Graphite: return Color.FromArgb(33, 33, 33);
                 default: return Color.FromArgb(27, 32, 39);
             }
         }
@@ -32,8 +37,18 @@ namespace G502Battery
 
         internal static Color Border(PanelSettings settings)
         {
-            return settings.Border ?? (IsLight(Background(settings)) ? Color.FromArgb(171, 183, 197) :
-                settings.Appearance == PanelAppearance.Mint ? Color.FromArgb(81, 141, 121) : Color.FromArgb(78, 89, 103));
+            if (settings.Border.HasValue)
+                return settings.Border.Value;
+            switch (settings.Appearance)
+            {
+                case PanelAppearance.Mint: return Color.FromArgb(81, 141, 121);
+                case PanelAppearance.Navy: return Color.FromArgb(95, 141, 218);
+                case PanelAppearance.Sand: return Color.FromArgb(191, 148, 91);
+                case PanelAppearance.Lavender: return Color.FromArgb(166, 137, 209);
+                case PanelAppearance.Coral: return Color.FromArgb(209, 126, 111);
+                case PanelAppearance.Graphite: return Color.FromArgb(118, 118, 118);
+                default: return IsLight(Background(settings)) ? Color.FromArgb(171, 183, 197) : Color.FromArgb(78, 89, 103);
+            }
         }
 
         internal static Color Accent(PanelSettings settings, int? percent, bool charging, bool stale)
@@ -63,23 +78,63 @@ namespace G502Battery
             catch (ArgumentException) { return new Font("Segoe UI", settings.FontSize, FontStyle.Bold, GraphicsUnit.Pixel); }
         }
 
-        private static Size DesignSize(PanelSettings settings, Font font)
+        private const int Padding = 8;
+
+        private struct ContentLayout
         {
-            int numberWidth = TextRenderer.MeasureText("100%", font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
-            int width = Math.Max(56, numberWidth + 21 + (settings.ShowIcon ? 22 : 0) + (settings.ShowModel ? 29 : 0));
-            return new Size(width, Math.Max(30, settings.FontSize + 9));
+            internal Size Size;
+            internal int Start;
+            internal int LabelStart;
+            internal int LabelWidth;
+            internal int NumberStart;
+            internal int NumberWidth;
+        }
+
+        private static ContentLayout Measure(PanelSettings settings, Font number, Font label)
+        {
+            const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+            string text = settings.LabelText ?? string.Empty;
+            bool hasLabel = settings.ShowModel && text.Length != 0;
+            int labelWidth = hasLabel ? TextRenderer.MeasureText(text, label, Size.Empty, flags).Width + 2 : 0;
+            int numberWidth = TextRenderer.MeasureText("100%", number, Size.Empty, flags).Width + 3;
+            int labelStart = Padding + (settings.ShowIcon ? settings.IconSize + (hasLabel ? 5 : 0) : 0);
+            int normalNumberStart = labelStart + labelWidth + (settings.ShowIcon || hasLabel ? settings.NumberGap : 0);
+            int numberStart = normalNumberStart + settings.NumberOffsetX;
+            int left = Math.Min(0, numberStart - Padding);
+            int width = Math.Max(numberStart, normalNumberStart) + numberWidth + Padding - left;
+            int height = Math.Max(28, Math.Max(number.Height + 8 + Math.Abs(settings.NumberOffsetY) * 2,
+                Math.Max(hasLabel ? label.Height + 7 : 0, settings.ShowIcon ? settings.IconSize * 2 / 3 + 8 : 0)));
+            return new ContentLayout
+            {
+                Size = new Size(width, height), Start = Padding - left, LabelStart = labelStart - left,
+                LabelWidth = labelWidth, NumberStart = numberStart - left, NumberWidth = numberWidth
+            };
         }
 
         internal static Size LogicalSize(PanelSettings settings)
         {
             using (var font = MakeNumberFont(settings))
+            using (var label = new Font("Segoe UI", settings.LabelSize, FontStyle.Regular, GraphicsUnit.Pixel))
             {
-                var design = DesignSize(settings, font);
+                var design = Measure(settings, font, label).Size;
                 return new Size(design.Width * settings.Scale / 100, design.Height * settings.Scale / 100);
             }
         }
 
-        internal static float Corner(Size size) { return Math.Min(size.Width, size.Height) * 0.42f; }
+        internal static float Corner(PanelSettings settings, Size size)
+        {
+            float ratio;
+            switch (settings.Appearance)
+            {
+                case PanelAppearance.Navy: ratio = 0.24f; break;
+                case PanelAppearance.Graphite: ratio = 0.08f; break;
+                case PanelAppearance.Compact: ratio = 0.32f; break;
+                case PanelAppearance.Lavender: ratio = 0.87f; break;
+                case PanelAppearance.Coral: ratio = 0.68f; break;
+                default: ratio = 0.42f; break;
+            }
+            return Math.Max(1f, Math.Min(size.Width, size.Height) * ratio);
+        }
 
         internal static GraphicsPath Outline(float width, float height, float diameter)
         {
@@ -101,7 +156,7 @@ namespace G502Battery
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             var background = Background(settings);
-            using (var shape = Outline(bounds.Width - 1, bounds.Height - 1, Corner(bounds.Size)))
+            using (var shape = Outline(bounds.Width - 1, bounds.Height - 1, Corner(settings, bounds.Size)))
             using (var fill = new SolidBrush(background))
             using (var edge = new Pen(Border(settings)))
             {
@@ -111,59 +166,114 @@ namespace G502Battery
             }
 
             using (var number = MakeNumberFont(settings))
+            using (var label = new Font("Segoe UI", settings.LabelSize, FontStyle.Regular, GraphicsUnit.Pixel))
             {
-                var design = DesignSize(settings, number);
+                var layout = Measure(settings, number, label);
+                var design = layout.Size;
                 var scale = Math.Min((float)bounds.Width / design.Width, (float)bounds.Height / design.Height);
                 graphics.TranslateTransform((bounds.Width - design.Width * scale) / 2, (bounds.Height - design.Height * scale) / 2);
                 graphics.ScaleTransform(scale, scale);
-                DrawContents(graphics, design, number, settings, percent, charging, stale);
+                DrawContents(graphics, layout, number, label, settings, percent, charging, stale);
             }
             graphics.Restore(state);
         }
 
-        private static void DrawContents(Graphics graphics, Size size, Font number, PanelSettings settings, int? percent, bool charging, bool stale)
+        private static void DrawContents(Graphics graphics, ContentLayout layout, Font number, Font label, PanelSettings settings, int? percent, bool charging, bool stale)
         {
-            const int padding = 9;
-            int left = padding;
+            int height = layout.Size.Height;
             if (settings.ShowIcon)
-            {
-                DrawBattery(graphics, left, size.Height / 2f, percent, charging, Accent(settings, percent, charging, stale));
-                left += 22;
-            }
-            using (var label = new Font("Segoe UI", 10, FontStyle.Regular, GraphicsUnit.Pixel))
+                DrawBattery(graphics, layout.Start, height / 2f, settings.IconSize, settings.IconStyle, percent, charging, Accent(settings, percent, charging, stale));
             using (var secondary = new SolidBrush(ReadingColor(settings, true)))
             using (var foreground = new SolidBrush(ReadingColor(settings, stale)))
-            using (var labelFormat = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip })
-            using (var valueFormat = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = !settings.ShowModel && !settings.ShowIcon ? StringAlignment.Center : StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap })
+            using (var format = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip })
             {
-                if (settings.ShowModel)
-                {
-                    graphics.DrawString("G502", label, secondary, new RectangleF(left, 0, 29, size.Height), labelFormat);
-                    left += 29;
-                }
+                if (layout.LabelWidth > 0)
+                    graphics.DrawString(settings.LabelText, label, secondary, new RectangleF(layout.LabelStart, 0, layout.LabelWidth, height), format);
                 string text = percent.HasValue ? percent.Value.ToString(CultureInfo.InvariantCulture) + "%" : "--";
-                graphics.DrawString(text, number, foreground, new RectangleF(left, 0, size.Width - left - padding, size.Height), valueFormat);
+                graphics.DrawString(text, number, foreground, new RectangleF(layout.NumberStart, settings.NumberOffsetY, layout.NumberWidth, height), format);
             }
         }
 
-        private static void DrawBattery(Graphics graphics, int left, float center, int? percent, bool charging, Color accent)
+        private static void DrawBattery(Graphics graphics, int left, float center, int size, BatteryIconStyle style, int? percent, bool charging, Color accent)
         {
+            var state = graphics.Save();
+            graphics.TranslateTransform(left, center);
+            graphics.ScaleTransform(size / 18f, size / 18f);
+            float fraction = (percent ?? 0) / 100f;
             using (var pen = new Pen(accent, 1.1f))
             using (var fill = new SolidBrush(accent))
+            using (var dim = new SolidBrush(Color.FromArgb(45, accent)))
             {
-                graphics.DrawRectangle(pen, left, center - 4.5f, 14, 9);
-                graphics.FillRectangle(fill, left + 15, center - 2, 1.5f, 4);
-                if (charging)
+                switch (style)
                 {
-                    float x = left + 7;
-                    graphics.FillPolygon(fill, new[] { new PointF(x + 2, center - 4), new PointF(x - 3, center + 1),
-                        new PointF(x, center + 1), new PointF(x - 2, center + 4), new PointF(x + 3, center - 1), new PointF(x, center - 1) });
-                }
-                else if (percent.HasValue && percent.Value > 0)
-                {
-                    graphics.FillRectangle(fill, left + 2, center - 2.5f, Math.Max(1f, percent.Value / 10f), 5);
+                    case BatteryIconStyle.Vertical:
+                        graphics.DrawRectangle(pen, 5, -4.5f, 8, 10);
+                        graphics.FillRectangle(fill, 7, -6.5f, 4, 1.4f);
+                        if (charging) DrawBolt(graphics, fill, 9, 0);
+                        else if (fraction > 0) graphics.FillRectangle(fill, 6.7f, 3.9f - 6.7f * fraction, 4.6f, 6.7f * fraction);
+                        break;
+                    case BatteryIconStyle.Ring:
+                        using (var track = new Pen(Color.FromArgb(70, accent), 1.8f))
+                        using (var arc = new Pen(accent, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        {
+                            graphics.DrawEllipse(track, 3, -6, 12, 12);
+                            if (fraction > 0) graphics.DrawArc(arc, 3, -6, 12, 12, -90, fraction * 360);
+                        }
+                        if (charging) DrawBolt(graphics, fill, 9, 0);
+                        break;
+                    case BatteryIconStyle.Bolt:
+                        graphics.FillEllipse(dim, 2, -7, 14, 14);
+                        DrawBolt(graphics, fill, 9, 0);
+                        break;
+                    default:
+                        DrawHorizontalBattery(graphics, style, pen, fill, dim, fraction, charging);
+                        break;
                 }
             }
+            graphics.Restore(state);
+        }
+
+        private static void DrawHorizontalBattery(Graphics graphics, BatteryIconStyle style, Pen pen, Brush fill, Brush dim, float fraction, bool charging)
+        {
+            var body = new RectangleF(1, -4.5f, 13.4f, 9);
+            if (style == BatteryIconStyle.Capsule)
+            {
+                var state = graphics.Save();
+                graphics.TranslateTransform(body.X, body.Y);
+                using (var outline = Outline(body.Width, body.Height, 8)) graphics.DrawPath(pen, outline);
+                graphics.Restore(state);
+            }
+            else
+            {
+                if (style == BatteryIconStyle.Solid) graphics.FillRectangle(dim, body);
+                graphics.DrawRectangle(pen, body.X, body.Y, body.Width, body.Height);
+            }
+            graphics.FillRectangle(fill, 15.5f, -2, 1.5f, 4);
+            if (charging)
+            {
+                DrawBolt(graphics, fill, 7.7f, 0);
+                return;
+            }
+            if (style == BatteryIconStyle.Segments)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    float portion = Math.Max(0, Math.Min(1, fraction * 3 - i));
+                    float x = 2.8f + i * 3.4f;
+                    graphics.FillRectangle(dim, x, -2.5f, 2.7f, 5);
+                    if (portion > 0) graphics.FillRectangle(fill, x, -2.5f, 2.7f * portion, 5);
+                }
+            }
+            else if (fraction > 0)
+            {
+                graphics.FillRectangle(fill, 2.8f, -2.5f, Math.Max(0.7f, 9.8f * fraction), 5);
+            }
+        }
+
+        private static void DrawBolt(Graphics graphics, Brush fill, float x, float y)
+        {
+            graphics.FillPolygon(fill, new[] { new PointF(x + 2, y - 4), new PointF(x - 3, y + 1),
+                new PointF(x, y + 1), new PointF(x - 2, y + 4), new PointF(x + 3, y - 1), new PointF(x, y - 1) });
         }
     }
 }

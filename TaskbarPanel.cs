@@ -95,6 +95,7 @@ namespace G502Battery
             offset = value.Offset;
             logicalSize = PanelDrawing.LogicalSize(value);
             BackColor = PanelDrawing.Background(value);
+            UpdateRegion();
         }
 
         private void UpdatePosition()
@@ -211,9 +212,14 @@ namespace G502Battery
         protected override void OnSizeChanged(EventArgs args)
         {
             base.OnSizeChanged(args);
-            if (ClientSize.Width < 10 || ClientSize.Height < 10)
+            UpdateRegion();
+        }
+
+        private void UpdateRegion()
+        {
+            if (settings == null || ClientSize.Width < 10 || ClientSize.Height < 10)
                 return;
-            using (var path = PanelDrawing.Outline(ClientSize.Width, ClientSize.Height, PanelDrawing.Corner(ClientSize)))
+            using (var path = PanelDrawing.Outline(ClientSize.Width, ClientSize.Height, PanelDrawing.Corner(settings, ClientSize)))
             {
                 var old = Region;
                 Region = new Region(path);

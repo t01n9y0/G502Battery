@@ -5,17 +5,29 @@ using Microsoft.Win32;
 
 namespace G502Battery
 {
-    internal enum PanelAppearance { Dark, Light, Mint, Compact }
+    internal enum PanelAppearance { Dark, Light, Mint, Compact, Navy, Sand, Lavender, Coral, Graphite }
     internal enum PanelPlacement { Tray, Center, Start }
+    internal enum BatteryIconStyle { Outline, Solid, Segments, Capsule, Vertical, Ring, Bolt }
 
     internal sealed class PanelSettings
     {
+        internal const string DefaultLabel = "G502";
+        internal const int LabelLimit = 24;
+        internal const int HorizontalLimit = 48;
+        internal const int VerticalLimit = 16;
         internal PanelAppearance Appearance;
         internal PanelPlacement Placement;
+        internal BatteryIconStyle IconStyle;
         internal int Offset;
         internal int Scale;
         internal int FontSize;
         internal string FontName;
+        internal string LabelText;
+        internal int LabelSize;
+        internal int IconSize;
+        internal int NumberGap;
+        internal int NumberOffsetX;
+        internal int NumberOffsetY;
         internal bool ShowBorder;
         internal bool ShowIcon;
         internal bool ShowModel;
@@ -30,16 +42,23 @@ namespace G502Battery
         {
             return AppSettings.Read(key =>
             {
-                var appearance = Clamp(AppSettings.ReadInt(key, "PanelAppearance", 0), 0, 3);
+                var appearance = Clamp(AppSettings.ReadInt(key, "PanelAppearance", 0), 0, (int)PanelAppearance.Graphite);
                 var compact = appearance == (int)PanelAppearance.Compact;
                 return new PanelSettings
                 {
                     Appearance = (PanelAppearance)appearance,
                     Placement = (PanelPlacement)Clamp(AppSettings.ReadInt(key, "PanelPlacement", 0), 0, 2),
+                    IconStyle = (BatteryIconStyle)Clamp(AppSettings.ReadInt(key, "PanelIconStyle", 0), 0, (int)BatteryIconStyle.Bolt),
                     Offset = Clamp(AppSettings.ReadInt(key, "PanelOffset", 0), -2000, 2000),
                     Scale = Clamp(AppSettings.ReadInt(key, "PanelScale", 100), 65, 180),
                     FontSize = Clamp(AppSettings.ReadInt(key, "PanelFontSize", compact ? 16 : 14), 10, 26),
                     FontName = key == null ? "Segoe UI" : key.GetValue("PanelFontName") as string ?? "Segoe UI",
+                    LabelText = NormalizeLabel(key == null ? DefaultLabel : (key.GetValue("PanelLabelText") as string ?? DefaultLabel)),
+                    LabelSize = Clamp(AppSettings.ReadInt(key, "PanelLabelSize", 10), 8, 28),
+                    IconSize = Clamp(AppSettings.ReadInt(key, "PanelIconSize", 18), 8, 36),
+                    NumberGap = Clamp(AppSettings.ReadInt(key, "PanelNumberGap", 6), 0, 40),
+                    NumberOffsetX = Clamp(AppSettings.ReadInt(key, "PanelNumberOffsetX", 0), -HorizontalLimit, HorizontalLimit),
+                    NumberOffsetY = Clamp(AppSettings.ReadInt(key, "PanelNumberOffsetY", 0), -VerticalLimit, VerticalLimit),
                     ShowBorder = AppSettings.ReadInt(key, "PanelBorderVisible", 1) != 0,
                     ShowIcon = AppSettings.ReadInt(key, "PanelIconVisible", compact ? 0 : 1) != 0,
                     ShowModel = AppSettings.ReadInt(key, "PanelModelVisible", compact ? 0 : 1) != 0,
@@ -59,10 +78,17 @@ namespace G502Battery
             {
                 key.SetValue("PanelAppearance", (int)Appearance);
                 key.SetValue("PanelPlacement", (int)Placement);
+                key.SetValue("PanelIconStyle", (int)IconStyle);
                 key.SetValue("PanelOffset", Offset);
                 key.SetValue("PanelScale", Scale);
                 key.SetValue("PanelFontSize", FontSize);
                 key.SetValue("PanelFontName", FontName);
+                key.SetValue("PanelLabelText", LabelText);
+                key.SetValue("PanelLabelSize", LabelSize);
+                key.SetValue("PanelIconSize", IconSize);
+                key.SetValue("PanelNumberGap", NumberGap);
+                key.SetValue("PanelNumberOffsetX", NumberOffsetX);
+                key.SetValue("PanelNumberOffsetY", NumberOffsetY);
                 key.SetValue("PanelBorderVisible", ShowBorder ? 1 : 0);
                 key.SetValue("PanelIconVisible", ShowIcon ? 1 : 0);
                 key.SetValue("PanelModelVisible", ShowModel ? 1 : 0);
@@ -76,6 +102,15 @@ namespace G502Battery
         }
 
         private static int Clamp(int value, int min, int max) { return Math.Max(min, Math.Min(max, value)); }
+
+        internal static string NormalizeLabel(string value)
+        {
+            string label = (value ?? DefaultLabel).Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (label.Length <= LabelLimit)
+                return label;
+            int length = char.IsHighSurrogate(label[LabelLimit - 1]) ? LabelLimit - 1 : LabelLimit;
+            return label.Substring(0, length);
+        }
 
         private static Color? ReadColor(RegistryKey key, string name)
         {
