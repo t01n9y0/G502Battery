@@ -16,6 +16,7 @@ namespace G502Battery
         private readonly NumericUpDown iconSize = Number(8, 36, 1, 64);
         private readonly NumericUpDown labelSize = Number(8, 28, 1, 64);
         private readonly NumericUpDown numberGap = Number(0, 40, 1, 64);
+        private readonly NumericUpDown trailingGap = Number(0, 40, 1, 64);
         private readonly NumericUpDown numberX = Number(-PanelSettings.HorizontalLimit, PanelSettings.HorizontalLimit, 1, 64);
         private readonly NumericUpDown numberY = Number(-PanelSettings.VerticalLimit, PanelSettings.VerticalLimit, 1, 64);
         private readonly TextBox labelText = new TextBox { Width = 156, MaxLength = PanelSettings.LabelLimit, AccessibleName = "自訂標籤文字", Margin = new Padding(0, 2, 8, 0) };
@@ -62,6 +63,7 @@ namespace G502Battery
             labelText.Text = initial.LabelText;
             labelSize.Value = initial.LabelSize;
             numberGap.Value = initial.NumberGap;
+            trailingGap.Value = initial.TrailingGap;
             numberX.Value = initial.NumberOffsetX;
             numberY.Value = initial.NumberOffsetY;
             offset.Value = initial.Offset;
@@ -124,7 +126,7 @@ namespace G502Battery
             };
             foreach (var choice in new[] { placement, fontName, iconStyle })
                 choice.SelectedIndexChanged += (s, e) => RefreshPreview();
-            foreach (var number in new[] { scale, offset, fontSize, iconSize, labelSize, numberGap, numberX, numberY })
+            foreach (var number in new[] { scale, offset, fontSize, iconSize, labelSize, numberGap, trailingGap, numberX, numberY })
                 number.ValueChanged += (s, e) => RefreshPreview();
             labelText.TextChanged += (s, e) => RefreshPreview();
             foreach (var check in new[] { showBorder, showIcon, showModel, showPanel, hideFullscreen, startWithWindows })
@@ -153,7 +155,7 @@ namespace G502Battery
             AddRow(rows, "電池圖示", showIcon, iconStyle, iconSize, InlineLabel("px"));
             AddRow(rows, "自訂文字", showModel, labelText, labelSize, InlineLabel("px"));
             AddRow(rows, "電量字型", fontName, fontSize, InlineLabel("px"));
-            AddRow(rows, "電量前間距", numberGap, InlineLabel("px"));
+            AddRow(rows, "電量前後間距", InlineLabel("前"), numberGap, InlineLabel("後"), trailingGap, InlineLabel("px"));
             AddRow(rows, "電量微調", InlineLabel("左右"), numberX, InlineLabel("上下"), numberY, InlineLabel("px"),
                 Button("歸零", () => { numberX.Value = 0; numberY.Value = 0; }));
             rows.RowCount++;
@@ -222,7 +224,7 @@ namespace G502Battery
                 Scale = (int)scale.Value, FontSize = (int)fontSize.Value, FontName = (string)fontName.SelectedItem, Offset = (int)offset.Value,
                 IconStyle = (BatteryIconStyle)iconStyle.SelectedIndex, IconSize = (int)iconSize.Value,
                 LabelText = PanelSettings.NormalizeLabel(labelText.Text), LabelSize = (int)labelSize.Value,
-                NumberGap = (int)numberGap.Value, NumberOffsetX = (int)numberX.Value, NumberOffsetY = (int)numberY.Value,
+                NumberGap = (int)numberGap.Value, TrailingGap = (int)trailingGap.Value, NumberOffsetX = (int)numberX.Value, NumberOffsetY = (int)numberY.Value,
                 ShowBorder = showBorder.Checked, ShowIcon = showIcon.Checked, ShowModel = showModel.Checked,
                 Visible = showPanel.Checked, HideFullscreen = hideFullscreen.Checked,
                 Background = colors[0], Text = colors[1], Border = colors[2], Icon = colors[3]
@@ -315,9 +317,9 @@ namespace G502Battery
                 base.OnPaint(e);
                 if (Options == null || Width < 50 || Height < 40)
                     return;
-                var size = PanelDrawing.LogicalSize(Options);
-                int width = Math.Min(size.Width, Width / 2 - 16);
-                int height = Math.Min(size.Height, Height - 33);
+                var size = PanelDrawing.Fit(PanelDrawing.LogicalSize(Options, Percentage), new Size(Width / 2 - 16, Height - 33));
+                int width = size.Width;
+                int height = size.Height;
                 for (int i = 0; i < 2; i++)
                 {
                     int center = Width * (2 * i + 1) / 4;

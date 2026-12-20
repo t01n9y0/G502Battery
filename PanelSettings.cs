@@ -26,6 +26,7 @@ namespace G502Battery
         internal int LabelSize;
         internal int IconSize;
         internal int NumberGap;
+        internal int TrailingGap;
         internal int NumberOffsetX;
         internal int NumberOffsetY;
         internal bool ShowBorder;
@@ -57,6 +58,7 @@ namespace G502Battery
                     LabelSize = Clamp(AppSettings.ReadInt(key, "PanelLabelSize", 10), 8, 28),
                     IconSize = Clamp(AppSettings.ReadInt(key, "PanelIconSize", 18), 8, 36),
                     NumberGap = Clamp(AppSettings.ReadInt(key, "PanelNumberGap", 6), 0, 40),
+                    TrailingGap = Clamp(AppSettings.ReadInt(key, "PanelTrailingGap", 4), 0, 40),
                     NumberOffsetX = Clamp(AppSettings.ReadInt(key, "PanelNumberOffsetX", 0), -HorizontalLimit, HorizontalLimit),
                     NumberOffsetY = Clamp(AppSettings.ReadInt(key, "PanelNumberOffsetY", 0), -VerticalLimit, VerticalLimit),
                     ShowBorder = AppSettings.ReadInt(key, "PanelBorderVisible", 1) != 0,
@@ -87,6 +89,7 @@ namespace G502Battery
                 key.SetValue("PanelLabelSize", LabelSize);
                 key.SetValue("PanelIconSize", IconSize);
                 key.SetValue("PanelNumberGap", NumberGap);
+                key.SetValue("PanelTrailingGap", TrailingGap);
                 key.SetValue("PanelNumberOffsetX", NumberOffsetX);
                 key.SetValue("PanelNumberOffsetY", NumberOffsetY);
                 key.SetValue("PanelBorderVisible", ShowBorder ? 1 : 0);

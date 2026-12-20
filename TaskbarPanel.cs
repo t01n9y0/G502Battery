@@ -75,10 +75,16 @@ namespace G502Battery
 
         internal void SetReading(int? percent, bool charging, bool stale, string description)
         {
+            bool changed = this.percent != percent;
             this.percent = percent;
             this.charging = charging;
             this.stale = stale;
             tooltip.SetToolTip(this, description);
+            if (changed)
+            {
+                logicalSize = PanelDrawing.LogicalSize(settings, percent);
+                UpdatePosition();
+            }
             Invalidate();
         }
 
@@ -93,7 +99,7 @@ namespace G502Battery
         {
             settings = value;
             offset = value.Offset;
-            logicalSize = PanelDrawing.LogicalSize(value);
+            logicalSize = PanelDrawing.LogicalSize(value, percent);
             BackColor = PanelDrawing.Background(value);
             UpdateRegion();
         }
@@ -383,8 +389,9 @@ namespace G502Battery
 
         internal Rectangle PanelBounds(int offset, Size size, PanelPlacement placement)
         {
-            int width = Math.Max(1, Math.Min(Scale(size.Width), Bounds.Width - Scale(6)));
-            int height = Math.Max(1, Math.Min(Scale(size.Height), Bounds.Height - Scale(4)));
+            var fitted = PanelDrawing.Fit(new Size(Scale(size.Width), Scale(size.Height)), new Size(Bounds.Width - Scale(6), Bounds.Height - Scale(4)));
+            int width = fitted.Width;
+            int height = fitted.Height;
             int length = horizontal ? width : height;
             int start = Axis(Bounds.Location);
             int preferred = anchor - length - Scale(10);

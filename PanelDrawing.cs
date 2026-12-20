@@ -90,18 +90,18 @@ namespace G502Battery
             internal int NumberWidth;
         }
 
-        private static ContentLayout Measure(PanelSettings settings, Font number, Font label)
+        private static ContentLayout Measure(PanelSettings settings, Font number, Font label, string reading)
         {
             const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
             string text = settings.LabelText ?? string.Empty;
             bool hasLabel = settings.ShowModel && text.Length != 0;
             int labelWidth = hasLabel ? TextRenderer.MeasureText(text, label, Size.Empty, flags).Width + 2 : 0;
-            int numberWidth = TextRenderer.MeasureText("100%", number, Size.Empty, flags).Width + 3;
+            int numberWidth = TextRenderer.MeasureText(reading, number, Size.Empty, flags).Width + 3;
             int labelStart = Padding + (settings.ShowIcon ? settings.IconSize + (hasLabel ? 5 : 0) : 0);
-            int normalNumberStart = labelStart + labelWidth + (settings.ShowIcon || hasLabel ? settings.NumberGap : 0);
-            int numberStart = normalNumberStart + settings.NumberOffsetX;
+            int prefixEnd = labelStart + labelWidth;
+            int numberStart = prefixEnd + (settings.ShowIcon || hasLabel ? settings.NumberGap : 0) + settings.NumberOffsetX;
             int left = Math.Min(0, numberStart - Padding);
-            int width = Math.Max(numberStart, normalNumberStart) + numberWidth + Padding - left;
+            int width = Math.Max(prefixEnd, numberStart + numberWidth) + settings.TrailingGap - left;
             int height = Math.Max(28, Math.Max(number.Height + 8 + Math.Abs(settings.NumberOffsetY) * 2,
                 Math.Max(hasLabel ? label.Height + 7 : 0, settings.ShowIcon ? settings.IconSize * 2 / 3 + 8 : 0)));
             return new ContentLayout
@@ -111,14 +111,25 @@ namespace G502Battery
             };
         }
 
-        internal static Size LogicalSize(PanelSettings settings)
+        internal static Size LogicalSize(PanelSettings settings, int? percent)
         {
             using (var font = MakeNumberFont(settings))
             using (var label = new Font("Segoe UI", settings.LabelSize, FontStyle.Regular, GraphicsUnit.Pixel))
             {
-                var design = Measure(settings, font, label).Size;
+                var design = Measure(settings, font, label, FormatReading(percent)).Size;
                 return new Size(design.Width * settings.Scale / 100, design.Height * settings.Scale / 100);
             }
+        }
+
+        internal static Size Fit(Size requested, Size limit)
+        {
+            double factor = Math.Min(1, Math.Min((double)limit.Width / requested.Width, (double)limit.Height / requested.Height));
+            return new Size(Math.Max(1, (int)Math.Round(requested.Width * factor)), Math.Max(1, (int)Math.Round(requested.Height * factor)));
+        }
+
+        private static string FormatReading(int? percent)
+        {
+            return percent.HasValue ? percent.Value.ToString(CultureInfo.InvariantCulture) + "%" : "--";
         }
 
         internal static float Corner(PanelSettings settings, Size size)
@@ -168,17 +179,18 @@ namespace G502Battery
             using (var number = MakeNumberFont(settings))
             using (var label = new Font("Segoe UI", settings.LabelSize, FontStyle.Regular, GraphicsUnit.Pixel))
             {
-                var layout = Measure(settings, number, label);
+                string reading = FormatReading(percent);
+                var layout = Measure(settings, number, label, reading);
                 var design = layout.Size;
                 var scale = Math.Min((float)bounds.Width / design.Width, (float)bounds.Height / design.Height);
                 graphics.TranslateTransform((bounds.Width - design.Width * scale) / 2, (bounds.Height - design.Height * scale) / 2);
                 graphics.ScaleTransform(scale, scale);
-                DrawContents(graphics, layout, number, label, settings, percent, charging, stale);
+                DrawContents(graphics, layout, number, label, settings, reading, percent, charging, stale);
             }
             graphics.Restore(state);
         }
 
-        private static void DrawContents(Graphics graphics, ContentLayout layout, Font number, Font label, PanelSettings settings, int? percent, bool charging, bool stale)
+        private static void DrawContents(Graphics graphics, ContentLayout layout, Font number, Font label, PanelSettings settings, string reading, int? percent, bool charging, bool stale)
         {
             int height = layout.Size.Height;
             if (settings.ShowIcon)
@@ -189,8 +201,7 @@ namespace G502Battery
             {
                 if (layout.LabelWidth > 0)
                     graphics.DrawString(settings.LabelText, label, secondary, new RectangleF(layout.LabelStart, 0, layout.LabelWidth, height), format);
-                string text = percent.HasValue ? percent.Value.ToString(CultureInfo.InvariantCulture) + "%" : "--";
-                graphics.DrawString(text, number, foreground, new RectangleF(layout.NumberStart, settings.NumberOffsetY, layout.NumberWidth, height), format);
+                graphics.DrawString(reading, number, foreground, new RectangleF(layout.NumberStart, settings.NumberOffsetY, layout.NumberWidth, height), format);
             }
         }
 
