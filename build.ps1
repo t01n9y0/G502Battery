@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '1.3.0',
+    [string]$Version = '1.3.1',
     [string]$Repository = '',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist')
 )
@@ -35,7 +35,7 @@ namespace G502Battery
     $manifest = Join-Path $scratch 'app.manifest'
     (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'app.manifest') -Raw).Replace('version="1.2.0.0"', "version=`"$Version.0`"") |
         Set-Content -LiteralPath $manifest -Encoding UTF8
-    $source = @('Program.cs','BatteryReader.cs','HidConnection.cs','TaskbarPanel.cs','GitHubUpdates.cs') |
+    $source = @('Program.cs','BatteryReader.cs','HidConnection.cs','TaskbarPanel.cs','PanelSettings.cs','PanelDrawing.cs','SettingsWindow.cs','GitHubUpdates.cs') |
         ForEach-Object { Join-Path $PSScriptRoot $_ }
     $references = @('/reference:System.dll','/reference:System.Core.dll','/reference:System.Drawing.dll',
         '/reference:System.Windows.Forms.dll','/reference:System.Runtime.Serialization.dll','/reference:System.Xml.dll',

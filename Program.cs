@@ -49,9 +49,7 @@ namespace G502Battery
         private const string Title = "G502 滑鼠電量";
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunValue = "G502BatteryTray";
-        private const string SettingsKey = @"Software\G502Battery";
         private const int PollMilliseconds = 30000;
-        private const int UpdateMilliseconds = 30 * 60 * 1000;
 
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
@@ -59,12 +57,12 @@ namespace G502Battery
         private readonly BatteryReader reader = new BatteryReader();
         private readonly ToolStripMenuItem header;
         private readonly ToolStripMenuItem refresh;
-        private readonly ToolStripMenuItem startup;
-        private readonly ToolStripMenuItem checkUpdates;
         private readonly System.Windows.Forms.Timer updateTimer;
         private readonly TaskbarPanel panel;
-        private readonly ToolStripMenuItem showPanel;
-        private readonly ToolStripMenuItem resetPosition;
+        private PanelSettings panelSettings;
+        private SettingsWindow settingsWindow;
+        private DateTime? lastUpdateCheck;
+        private string pendingUpdate;
         private ProbeResult current = new ProbeResult { Status = "正在尋找滑鼠…" };
         private Icon icon;
         private string iconKey;
@@ -77,67 +75,106 @@ namespace G502Battery
         internal TrayContext()
         {
             header = new ToolStripMenuItem { Enabled = false };
-            refresh = new ToolStripMenuItem("立即更新", null, (sender, args) => Refresh());
-            startup = new ToolStripMenuItem("登入 Windows 時啟動", null, (sender, args) => ToggleStartup());
-            panel = new TaskbarPanel(ReadPanelSetting("PanelOffset", 0), offset => SavePanelSetting("PanelOffset", offset));
-            var settings = new ToolStripMenuItem("面板設定");
-            var hideFullscreen = new ToolStripMenuItem("全螢幕時隱藏面板")
-            {
-                CheckOnClick = true,
-                Checked = ReadPanelSetting("HideFullscreen", 1) != 0
-            };
-            panel.SetHideInFullscreen(hideFullscreen.Checked);
-            hideFullscreen.CheckedChanged += (sender, args) =>
-            {
-                panel.SetHideInFullscreen(hideFullscreen.Checked);
-                SavePanelSetting("HideFullscreen", hideFullscreen.Checked ? 1 : 0);
-            };
-            showPanel = new ToolStripMenuItem("顯示工作列電量面板") { CheckOnClick = true, Checked = ReadPanelSetting("ShowPanel", 1) != 0 };
-            showPanel.CheckedChanged += (sender, args) =>
-            {
-                panel.SetEnabled(showPanel.Checked);
-                resetPosition.Enabled = showPanel.Checked;
-                SavePanelSetting("ShowPanel", showPanel.Checked ? 1 : 0);
-            };
-            resetPosition = new ToolStripMenuItem("恢復面板位置", null, (sender, args) => panel.ResetPosition()) { Enabled = showPanel.Checked };
-            settings.DropDownItems.AddRange(new ToolStripItem[] { showPanel, hideFullscreen, BuildAppearanceMenu(), resetPosition });
+            refresh = new ToolStripMenuItem("立即讀取電量", null, (sender, args) => Refresh());
+            panelSettings = PanelSettings.Load();
+            panel = new TaskbarPanel(panelSettings, SaveOffset);
             menu.Items.AddRange(new ToolStripItem[]
             {
                 header, new ToolStripSeparator(), refresh,
-                new ToolStripMenuItem("電量與連線資訊", null, (sender, args) => ShowDetails()),
-                new ToolStripSeparator(), settings, startup, new ToolStripSeparator(),
-                new ToolStripMenuItem("結束", null, (sender, args) => ExitThread())
+                new ToolStripMenuItem("設定…", null, (sender, args) => OpenSettings()),
+                new ToolStripSeparator(), new ToolStripMenuItem("結束", null, (sender, args) => ExitThread())
             });
             if (GitHubUpdates.Enabled)
             {
                 MigrateStartupRegistration();
-                checkUpdates = new ToolStripMenuItem("檢查程式更新", null, (sender, args) => CheckForUpdate(true));
-                menu.Items.Insert(menu.Items.IndexOf(startup), checkUpdates);
-                updateTimer = new System.Windows.Forms.Timer { Interval = 5000 };
-                updateTimer.Tick += (sender, args) =>
-                {
-                    updateTimer.Interval = UpdateMilliseconds;
-                    CheckForUpdate(false);
-                };
-                updateTimer.Start();
+                lastUpdateCheck = UpdateSchedule.Load();
+                updateTimer = new System.Windows.Forms.Timer();
+                updateTimer.Tick += (sender, args) => CheckForUpdate(false);
+                ScheduleUpdateCheck();
             }
-            menu.Opening += (sender, args) => UpdateStartupMenu();
             tray.ContextMenuStrip = menu;
             panel.ContextMenuStrip = menu;
-            tray.MouseDoubleClick += (sender, args) => { if (args.Button == MouseButtons.Left) ShowDetails(); };
+            tray.MouseDoubleClick += (sender, args) => { if (args.Button == MouseButtons.Left) OpenSettings(); };
             Render();
             tray.Visible = true;
-            panel.SetEnabled(showPanel.Checked);
+            panel.SetEnabled(panelSettings.Visible);
             timer.Tick += (sender, args) => Refresh();
             timer.Start();
         }
 
+        private void OpenSettings()
+        {
+            if (settingsWindow != null)
+            {
+                if (settingsWindow.WindowState == FormWindowState.Minimized)
+                    settingsWindow.WindowState = FormWindowState.Normal;
+                settingsWindow.Activate();
+                return;
+            }
+
+            settingsWindow = new SettingsWindow(panelSettings, IsStartupEnabled(), ApplySettings, Refresh,
+                ShowDetails, () => CheckForUpdate(true));
+            settingsWindow.FormClosed += (sender, args) =>
+            {
+                settingsWindow = null;
+                if (pendingUpdate != null && !closing)
+                {
+                    pendingUpdate = null;
+                    CheckForUpdate(true);
+                }
+            };
+            Render();
+            settingsWindow.SetUpdateStatus(lastUpdateCheck, checkingUpdates);
+            settingsWindow.Show();
+        }
+
+        private bool ApplySettings(PanelSettings value, bool startup)
+        {
+            if (!value.Save())
+            {
+                MessageBox.Show(settingsWindow, "Windows 無法儲存面板設定。", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
+            }
+            panelSettings = value;
+            panel.ApplySettings(value);
+            return SetStartup(startup);
+        }
+
+        private void SaveOffset(int offset)
+        {
+            panelSettings.Offset = offset;
+            AppSettings.Write(key => key.SetValue("PanelOffset", offset));
+            if (settingsWindow != null)
+                settingsWindow.SetPanelOffset(offset);
+        }
+
+        private void ScheduleUpdateCheck()
+        {
+            if (closing || updateTimer == null)
+                return;
+            updateTimer.Stop();
+            var delay = UpdateSchedule.Remaining(lastUpdateCheck, DateTime.UtcNow);
+            updateTimer.Interval = Math.Max(5000, (int)Math.Ceiling(delay.TotalMilliseconds));
+            updateTimer.Start();
+        }
+
         private async void CheckForUpdate(bool interactive)
         {
-            if (checkingUpdates || closing)
+            if (!GitHubUpdates.Enabled || checkingUpdates || closing)
                 return;
+            if (!interactive && UpdateSchedule.Remaining(lastUpdateCheck, DateTime.UtcNow) > TimeSpan.Zero)
+            {
+                ScheduleUpdateCheck();
+                return;
+            }
+
+            updateTimer.Stop();
             checkingUpdates = true;
-            checkUpdates.Enabled = false;
+            lastUpdateCheck = DateTime.UtcNow;
+            UpdateSchedule.Save(lastUpdateCheck.Value);
+            if (settingsWindow != null)
+                settingsWindow.SetUpdateStatus(lastUpdateCheck, true);
+
             try
             {
                 string next = await Task.Run(() => GitHubUpdates.DownloadLatest());
@@ -145,13 +182,20 @@ namespace G502Battery
                     return;
                 if (next != null)
                 {
+                    if (settingsWindow != null)
+                    {
+                        pendingUpdate = next;
+                        if (interactive)
+                            MessageBox.Show(settingsWindow, "新版已下載，關閉設定視窗後就會更新。", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
                     using (var currentProcess = System.Diagnostics.Process.GetCurrentProcess())
                         GitHubUpdates.Start(next, currentProcess.Id);
                     ExitThread();
                 }
                 else if (interactive)
                 {
-                    MessageBox.Show("目前已是最新版本。", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(settingsWindow, "目前已是最新版本。", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
             catch (Exception error)
@@ -161,39 +205,15 @@ namespace G502Battery
                     error is System.Runtime.Serialization.SerializationException || error is System.Xml.XmlException))
                     throw;
                 if (interactive && !closing)
-                    MessageBox.Show("目前無法驗證或下載新版，可以稍後再試。", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(settingsWindow, "目前無法驗證或下載新版，可以稍後再試。", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             finally
             {
                 checkingUpdates = false;
-                if (!closing)
-                    checkUpdates.Enabled = true;
+                if (settingsWindow != null)
+                    settingsWindow.SetUpdateStatus(lastUpdateCheck, false);
+                ScheduleUpdateCheck();
             }
-        }
-
-        private ToolStripMenuItem BuildAppearanceMenu()
-        {
-            var menuItem = new ToolStripMenuItem("面板外觀");
-            var selection = (PanelAppearance)ReadPanelSetting("PanelAppearance", (int)PanelAppearance.Dark);
-            if (!Enum.IsDefined(typeof(PanelAppearance), selection))
-                selection = PanelAppearance.Dark;
-            panel.SetAppearance(selection);
-
-            string[] labels = { "深色膠囊", "淺色膠囊", "薄荷綠", "極簡數字" };
-            for (int index = 0; index < labels.Length; index++)
-            {
-                var appearance = (PanelAppearance)index;
-                var option = new ToolStripMenuItem(labels[index]) { Checked = selection == appearance };
-                option.Click += (sender, args) =>
-                {
-                    foreach (ToolStripMenuItem choice in menuItem.DropDownItems)
-                        choice.Checked = choice == option;
-                    panel.SetAppearance(appearance);
-                    SavePanelSetting("PanelAppearance", (int)appearance);
-                };
-                menuItem.DropDownItems.Add(option);
-            }
-            return menuItem;
         }
 
         private async void Refresh()
@@ -203,7 +223,8 @@ namespace G502Battery
             timer.Stop();
             probing = true;
             refresh.Enabled = false;
-            refresh.Text = "更新中…";
+            refresh.Text = "讀取中…";
+            Render();
             var result = await Task.Run(() => ProbeSafely(reader));
             if (closing)
                 return;
@@ -214,10 +235,10 @@ namespace G502Battery
                 lastReading = current.Battery;
                 lastReadingAt = DateTime.Now;
             }
-            Render();
-            refresh.Text = "立即更新";
+            refresh.Text = "立即讀取電量";
             refresh.Enabled = true;
             probing = false;
+            Render();
             timer.Interval = PollMilliseconds;
             timer.Start();
         }
@@ -256,6 +277,8 @@ namespace G502Battery
             header.Text = stale ? "G502 · " + DescribePreviousPercentage() : Describe(current);
             tray.Text = header.Text.Length <= 63 ? header.Text : header.Text.Substring(0, 62) + "…";
             panel.SetReading(percent, charging, stale, header.Text);
+            if (settingsWindow != null)
+                settingsWindow.SetReading(header.Text, percent, probing);
         }
 
         private string DescribePreviousPercentage()
@@ -291,11 +314,11 @@ namespace G502Battery
                 details.AppendLine().Append(DescribePreviousPercentage());
             if (current.Battery == null)
             {
-                details.AppendLine().AppendLine().Append("請確認接收器已插入，移動滑鼠喚醒後再按「立即更新」。");
+                details.AppendLine().AppendLine().Append("請確認接收器已插入，移動滑鼠喚醒後再按「立即讀取電量」。");
             }
             if (current.Devices.Count > 0)
                 details.AppendLine().AppendLine().Append(string.Join(Environment.NewLine, current.Devices));
-            MessageBox.Show(details.ToString(), Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(settingsWindow, details.ToString(), Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private static string StartupCommand
@@ -306,41 +329,6 @@ namespace G502Battery
                     ? GitHubUpdates.LauncherPath : Application.ExecutablePath;
                 return "\"" + executable + "\"";
             }
-        }
-
-        private static int ReadPanelSetting(string name, int fallback)
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.OpenSubKey(SettingsKey))
-                    return key == null ? fallback : (key.GetValue(name) as int?) ?? fallback;
-            }
-            catch (Exception error)
-            {
-                if (!IsRegistryFailure(error))
-                    throw;
-                return fallback;
-            }
-        }
-
-        private static void SavePanelSetting(string name, int value)
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.CreateSubKey(SettingsKey))
-                    key.SetValue(name, value, RegistryValueKind.DWord);
-            }
-            catch (Exception error)
-            {
-                if (!IsRegistryFailure(error))
-                    throw;
-                MessageBox.Show("Windows 無法儲存工作列面板設定。", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-        }
-
-        private static bool IsRegistryFailure(Exception error)
-        {
-            return error is UnauthorizedAccessException || error is System.Security.SecurityException || error is IOException;
         }
 
         private static void MigrateStartupRegistration()
@@ -358,47 +346,48 @@ namespace G502Battery
             }
             catch (Exception error)
             {
-                if (!IsRegistryFailure(error))
+                if (!AppSettings.IsRegistryFailure(error))
                     throw;
             }
         }
 
-        private void UpdateStartupMenu()
+        private static bool IsStartupEnabled()
         {
             try
             {
                 using (var key = Registry.CurrentUser.OpenSubKey(RunKey))
-                    startup.Checked = key != null && string.Equals(key.GetValue(RunValue) as string, StartupCommand, StringComparison.OrdinalIgnoreCase);
+                    return key != null && string.Equals(key.GetValue(RunValue) as string, StartupCommand, StringComparison.OrdinalIgnoreCase);
             }
-            catch (System.Security.SecurityException)
+            catch (Exception error)
             {
-                startup.Enabled = false;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                startup.Enabled = false;
+                if (!AppSettings.IsRegistryFailure(error))
+                    throw;
+                return false;
             }
         }
 
-        private void ToggleStartup()
+        private bool SetStartup(bool enabled)
         {
+            if (enabled == IsStartupEnabled())
+                return true;
             try
             {
                 using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
                 {
-                    if (startup.Checked)
-                        key.DeleteValue(RunValue, false);
-                    else
+                    if (enabled)
                         key.SetValue(RunValue, StartupCommand, RegistryValueKind.String);
+                    else
+                        key.DeleteValue(RunValue, false);
                 }
+                return true;
             }
             catch (Exception error)
             {
-                if (!IsRegistryFailure(error))
+                if (!AppSettings.IsRegistryFailure(error))
                     throw;
-                MessageBox.Show("Windows 無法儲存自動啟動設定。", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(settingsWindow, "Windows 無法儲存自動啟動設定。", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
             }
-            UpdateStartupMenu();
         }
 
         protected override void ExitThreadCore()
@@ -407,6 +396,8 @@ namespace G502Battery
             timer.Stop();
             if (updateTimer != null)
                 updateTimer.Stop();
+            if (settingsWindow != null)
+                settingsWindow.Close();
             panel.SetEnabled(false);
             tray.Visible = false;
             base.ExitThreadCore();
@@ -420,6 +411,8 @@ namespace G502Battery
                 timer.Dispose();
                 if (updateTimer != null)
                     updateTimer.Dispose();
+                if (settingsWindow != null)
+                    settingsWindow.Dispose();
                 panel.Dispose();
                 tray.Dispose();
                 menu.Dispose();
@@ -465,8 +458,7 @@ namespace G502Battery
                     percent.Value <= 15 ? Color.FromArgb(255, 137, 145) : percent.Value <= 30 ? Color.FromArgb(255, 208, 119) : Color.FromArgb(103, 228, 180);
                 using (var background = new SolidBrush(Color.FromArgb(27, 37, 50)))
                 using (var outline = new Pen(Color.FromArgb(146, 166, 185), 1f))
-                using (var foreground = new SolidBrush(Color.White))
-                using (var dim = new SolidBrush(Color.FromArgb(130, 149, 169)))
+                using (var foreground = new SolidBrush(stale ? Color.FromArgb(191, 191, 191) : Color.White))
                 using (var fill = new SolidBrush(accent))
                 using (var track = new SolidBrush(Color.FromArgb(79, 96, 112)))
                 using (var shape = new GraphicsPath())
@@ -492,20 +484,14 @@ namespace G502Battery
                                 continue;
                             int x = start + advance * index + cell % 3 * pixel;
                             int y = top + cell / 3 * pixel;
-                            graphics.FillRectangle(stale ? dim : foreground, x, y, pixel, pixel);
-                            if (stale)
-                                graphics.FillRectangle(foreground, x, y, pixel - 1, pixel - 1);
+                            graphics.FillRectangle(foreground, x, y, pixel, pixel);
                         }
                     }
                     graphics.FillRectangle(track, 6, 24, 20, 3);
                     if (percent.HasValue || charging)
                     {
                         int bar = Math.Max(1, (int)Math.Round((percent ?? 100) / 5.0));
-                        if (!stale)
-                            graphics.FillRectangle(fill, 6, 24, bar, 3);
-                        else
-                            for (int segment = 0; segment < bar; segment += 4)
-                                graphics.FillRectangle(fill, 6 + segment, 24, Math.Min(2, bar - segment), 3);
+                        graphics.FillRectangle(fill, 6, 24, bar, 3);
                     }
                 }
             }

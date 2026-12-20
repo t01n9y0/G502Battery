@@ -2,15 +2,12 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Windows.Forms;
 
 namespace G502Battery
 {
-    internal enum PanelAppearance { Dark, Light, Mint, Compact }
-
     internal sealed class TaskbarPanel : Form
     {
         private readonly Timer positionTimer = new Timer { Interval = 350 };
@@ -32,12 +29,11 @@ namespace G502Battery
         private int? percent;
         private bool charging;
         private bool stale;
-        private bool hideInFullscreen = true;
-        private PanelAppearance appearance;
+        private PanelSettings settings;
+        private Size logicalSize;
 
-        internal TaskbarPanel(int offset, Action<int> saveOffset)
+        internal TaskbarPanel(PanelSettings settings, Action<int> saveOffset)
         {
-            this.offset = offset;
             this.saveOffset = saveOffset;
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
@@ -46,7 +42,7 @@ namespace G502Battery
             TopMost = true;
             DoubleBuffered = true;
             Text = "G502 滑鼠電量";
-            BackColor = Color.FromArgb(27, 32, 39);
+            ApplyAppearance(settings);
             positionTimer.Tick += (sender, args) => UpdatePosition();
         }
 
@@ -86,31 +82,19 @@ namespace G502Battery
             Invalidate();
         }
 
-        internal void SetHideInFullscreen(bool hide)
+        internal void ApplySettings(PanelSettings value)
         {
-            hideInFullscreen = hide;
-            UpdatePosition();
-        }
-
-        internal void SetAppearance(PanelAppearance value)
-        {
-            appearance = value;
-            switch (appearance)
-            {
-                case PanelAppearance.Light: BackColor = Color.FromArgb(244, 246, 250); break;
-                case PanelAppearance.Mint: BackColor = Color.FromArgb(17, 54, 47); break;
-                case PanelAppearance.Compact: BackColor = Color.FromArgb(19, 22, 27); break;
-                default: BackColor = Color.FromArgb(27, 32, 39); break;
-            }
-            UpdatePosition();
+            ApplyAppearance(value);
+            SetEnabled(value.Visible);
             Invalidate();
         }
 
-        internal void ResetPosition()
+        private void ApplyAppearance(PanelSettings value)
         {
-            offset = 0;
-            UpdatePosition();
-            saveOffset(offset);
+            settings = value;
+            offset = value.Offset;
+            logicalSize = PanelDrawing.LogicalSize(value);
+            BackColor = PanelDrawing.Background(value);
         }
 
         private void UpdatePosition()
@@ -118,7 +102,7 @@ namespace G502Battery
             if (!tracking)
                 return;
 
-            var taskbar = TaskbarPosition.Read(hideInFullscreen);
+            var taskbar = TaskbarPosition.Read(settings.HideFullscreen);
             if (taskbar == null)
             {
                 fullscreenWindow = IntPtr.Zero;
@@ -157,7 +141,7 @@ namespace G502Battery
 
         private Rectangle PanelBounds(int offset)
         {
-            return position.PanelBounds(offset, appearance == PanelAppearance.Compact);
+            return position.PanelBounds(offset, logicalSize, settings.Placement);
         }
 
         private async void ScanTray(TaskbarPosition taskbar)
@@ -229,8 +213,7 @@ namespace G502Battery
             base.OnSizeChanged(args);
             if (ClientSize.Width < 10 || ClientSize.Height < 10)
                 return;
-            float corner = Math.Min(ClientSize.Height * 0.42f, ClientSize.Width * 0.42f);
-            using (var path = RoundedRectangle(ClientSize.Width, ClientSize.Height, corner))
+            using (var path = PanelDrawing.Outline(ClientSize.Width, ClientSize.Height, PanelDrawing.Corner(ClientSize)))
             {
                 var old = Region;
                 Region = new Region(path);
@@ -242,101 +225,8 @@ namespace G502Battery
         protected override void OnPaint(PaintEventArgs args)
         {
             base.OnPaint(args);
-            var graphics = args.Graphics;
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            float scale = Math.Min(ClientSize.Height / 30f, ClientSize.Width / 48f);
-            if (scale <= 0)
-                return;
-            graphics.ScaleTransform(scale, scale);
-            float width = ClientSize.Width / scale;
-            float height = ClientSize.Height / scale;
-            float center = height / 2;
-            bool light = appearance == PanelAppearance.Light;
-            bool mint = appearance == PanelAppearance.Mint;
-            bool compact = appearance == PanelAppearance.Compact;
-            Color muted = light ? Color.FromArgb(84, 98, 116) : Color.FromArgb(176, 193, 208);
-            Color accent = GetAccent(light, muted);
-            Color edge = light ? Color.FromArgb(171, 183, 197) : mint ? Color.FromArgb(81, 141, 121) : Color.FromArgb(78, 89, 103);
-            Color numberColor = light ? Color.FromArgb(28, 38, 53) : Color.FromArgb(248, 250, 252);
-            int contentLeft = width >= 89 ? 9 : 6;
-            using (var border = new Pen(edge))
-            using (var accentPen = new Pen(accent, 1.1f))
-            using (var accentBrush = new SolidBrush(accent))
-            using (var foreground = new SolidBrush(numberColor))
-            using (var secondary = new SolidBrush(muted))
-            using (var label = new Font("Segoe UI", 10, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var number = new Font("Segoe UI", compact ? 16 : width >= 64 ? 14 : 11, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var labelFormat = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip })
-            using (var valueFormat = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = compact ? StringAlignment.Center : StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap })
-            using (var outline = RoundedRectangle(width - 1, height - 1, Math.Min(height * 0.42f, width * 0.42f)))
-            {
-                graphics.DrawPath(border, outline);
-                if (!compact && width >= 62)
-                {
-                    graphics.DrawRectangle(accentPen, contentLeft, center - 4.5f, 14, 9);
-                    graphics.FillRectangle(accentBrush, contentLeft + 15, center - 2, 1.5f, 4);
-                    if (charging)
-                    {
-                        float x = contentLeft + 7;
-                        graphics.FillPolygon(accentBrush, new[] { new PointF(x + 2, center - 4), new PointF(x - 3, center + 1),
-                            new PointF(x, center + 1), new PointF(x - 2, center + 4), new PointF(x + 3, center - 1), new PointF(x, center - 1) });
-                    }
-                    else if (percent.HasValue && percent.Value > 0)
-                    {
-                        graphics.FillRectangle(accentBrush, contentLeft + 2, center - 2.5f, Math.Max(1f, percent.Value / 10f), 5);
-                    }
-                }
-                if (!compact && width >= 89)
-                    graphics.DrawString("G502", label, secondary, new RectangleF(29, 0, 29, height), labelFormat);
-                string text = percent.HasValue ? percent.Value.ToString(CultureInfo.InvariantCulture) + "%" : "--";
-                var valueBounds = new RectangleF(0, 0, compact ? width : width - contentLeft, height);
-                if (stale)
-                    DrawStalePercentage(graphics, text, number, valueBounds, valueFormat, numberColor);
-                else
-                    graphics.DrawString(text, number, foreground, valueBounds, valueFormat);
-            }
-        }
-
-        private Color GetAccent(bool light, Color muted)
-        {
-            if (stale || !percent.HasValue)
-                return muted;
-            if (charging)
-                return light ? Color.FromArgb(10, 110, 148) : Color.FromArgb(115, 218, 249);
-            if (percent.Value <= 15)
-                return light ? Color.FromArgb(171, 45, 60) : Color.FromArgb(255, 139, 147);
-            if (percent.Value <= 30)
-                return light ? Color.FromArgb(145, 82, 11) : Color.FromArgb(255, 211, 127);
-            return light ? Color.FromArgb(14, 115, 80) : Color.FromArgb(130, 226, 188);
-        }
-
-        private static void DrawStalePercentage(Graphics graphics, string text, Font number, RectangleF bounds, StringFormat format, Color color)
-        {
-            using (var path = new GraphicsPath())
-            using (var softFill = new SolidBrush(Color.FromArgb(65, color)))
-            using (var dashes = new SolidBrush(color))
-            {
-                path.AddString(text, number.FontFamily, (int)number.Style, number.Size, bounds, format);
-                var ink = path.GetBounds();
-                graphics.FillPath(softFill, path);
-                var state = graphics.Save();
-                graphics.SetClip(path, CombineMode.Intersect);
-                for (float y = ink.Top; y < ink.Bottom; y += 3.2f)
-                    graphics.FillRectangle(dashes, ink.Left, y, ink.Width, 2.05f);
-                graphics.Restore(state);
-            }
-        }
-
-        private static GraphicsPath RoundedRectangle(float width, float height, float diameter)
-        {
-            var path = new GraphicsPath();
-            path.AddArc(0, 0, diameter, diameter, 180, 90);
-            path.AddArc(width - diameter, 0, diameter, diameter, 270, 90);
-            path.AddArc(width - diameter, height - diameter, diameter, diameter, 0, 90);
-            path.AddArc(0, height - diameter, diameter, diameter, 90, 90);
-            path.CloseFigure();
-            return path;
+            if (settings != null)
+                PanelDrawing.Draw(args.Graphics, ClientRectangle, settings, percent, charging, stale);
         }
 
         protected override void Dispose(bool disposing)
@@ -485,15 +375,19 @@ namespace G502Battery
             measured = true;
         }
 
-        internal Rectangle PanelBounds(int offset, bool compact = false)
+        internal Rectangle PanelBounds(int offset, Size size, PanelPlacement placement)
         {
-            int standardWidth = Scale(compact ? 66 : 100);
-            int width = horizontal ? standardWidth : Math.Min(standardWidth, Bounds.Width - Scale(6));
-            int height = horizontal ? Math.Min(Scale(30), Bounds.Height - Scale(4)) : Scale(30);
+            int width = Math.Max(1, Math.Min(Scale(size.Width), Bounds.Width - Scale(6)));
+            int height = Math.Max(1, Math.Min(Scale(size.Height), Bounds.Height - Scale(4)));
             int length = horizontal ? width : height;
+            int start = Axis(Bounds.Location);
             int preferred = anchor - length - Scale(10);
-            int first = Axis(Bounds.Location) + Scale(4);
-            int farthest = measured ? anchor - Scale(3) : Axis(Bounds.Location) + AxisLength(Bounds) - Scale(horizontal ? 132 : 60);
+            if (placement == PanelPlacement.Center)
+                preferred = start + (AxisLength(Bounds) - length) / 2;
+            else if (placement == PanelPlacement.Start)
+                preferred = start + Scale(48);
+            int first = start + Scale(4);
+            int farthest = measured ? anchor - Scale(3) : start + AxisLength(Bounds) - Scale(horizontal ? 132 : 60);
             int origin = Math.Max(first, Math.Min(farthest - length, preferred + Scale(Math.Max(-2000, Math.Min(2000, offset)))));
             return horizontal ? new Rectangle(origin, Bounds.Top + (Bounds.Height - height) / 2, width, height) :
                 new Rectangle(Bounds.Left + (Bounds.Width - width) / 2, origin, width, height);
