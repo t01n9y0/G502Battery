@@ -287,7 +287,7 @@ namespace G502Battery
             Rectangle visible = Rectangle.Intersect(bounds, screen);
             int dpi = (int)GetDpiForWindow(taskbar);
             dpi = dpi == 0 ? 96 : dpi;
-            IntPtr fullscreen = FindFullscreenWindow(taskbar, screen);
+            IntPtr fullscreen = FindFullscreenWindow(taskbar, screen, dpi);
             if (hideInFullscreen && fullscreen != IntPtr.Zero)
                 return null;
             if (!IsWindowVisible(taskbar) || Math.Min(visible.Width, visible.Height) < Math.Min(bounds.Width, bounds.Height) * 0.65 ||
@@ -324,17 +324,69 @@ namespace G502Battery
             return new Rectangle(left, screen.Top, thickness, screen.Height);
         }
 
-        private static IntPtr FindFullscreenWindow(IntPtr taskbar, Rectangle screen)
+        private static IntPtr FindFullscreenWindow(IntPtr taskbar, Rectangle screen, int dpi)
         {
             IntPtr window = GetForegroundWindow();
-            Rect raw;
-            if (window == IntPtr.Zero || window == taskbar || IsZoomed(window) || !GetWindowRect(window, out raw) ||
-                !raw.ToRectangle().Contains(screen))
+            if (window == IntPtr.Zero)
                 return IntPtr.Zero;
+
+            int tolerance = Math.Max(2, (int)Math.Ceiling(3 * dpi / 96.0));
+            if (IsFullscreenWindow(window, taskbar, screen, tolerance))
+                return window;
+
+            // A game or media player can give focus to a separate owned window.
+            IntPtr owner = GetAncestor(window, 3); // GA_ROOTOWNER
+            if (owner != window && IsFullscreenWindow(owner, taskbar, screen, tolerance))
+                return owner;
+
+            // Exclusive Direct3D can enter fullscreen without changing its Win32 frame.
+            int notificationState;
+            const int runningExclusiveDirect3D = 3;
+            if (Screen.FromHandle(window).Bounds == screen &&
+                SHQueryUserNotificationState(out notificationState) == 0 && notificationState == runningExclusiveDirect3D)
+                return window;
+            return IntPtr.Zero;
+        }
+
+        private static bool IsFullscreenWindow(IntPtr window, IntPtr taskbar, Rectangle screen, int tolerance)
+        {
+            if (window == IntPtr.Zero || window == taskbar || !IsWindowVisible(window) || IsIconic(window))
+                return false;
+
             var name = new System.Text.StringBuilder(64);
             GetClassName(window, name, name.Capacity);
             string className = name.ToString();
-            return className == "Progman" || className == "WorkerW" ? IntPtr.Zero : window;
+            if (className == "Progman" || className == "WorkerW" || className == "Shell_TrayWnd" || className == "Shell_SecondaryTrayWnd")
+                return false;
+
+            Rect frame;
+            const int extendedFrameBounds = 9;
+            if (DwmGetWindowAttribute(window, extendedFrameBounds, out frame, Marshal.SizeOf(typeof(Rect))) != 0 &&
+                !GetWindowRect(window, out frame))
+                return false;
+
+            Rectangle client = Rectangle.Empty;
+            Rect rawClient;
+            NativePoint topLeft = new NativePoint();
+            if (GetClientRect(window, out rawClient) && ClientToScreen(window, ref topLeft))
+                client = new Rectangle(topLeft.X, topLeft.Y, rawClient.Right, rawClient.Bottom);
+
+            const int windowStyle = -16;
+            const int captionStyle = 0x00C00000;
+            bool zoomedWithCaption = IsZoomed(window) && (GetWindowLong(window, windowStyle) & captionStyle) == captionStyle;
+            return IsFullscreenLayout(frame.ToRectangle(), client, screen, zoomedWithCaption, tolerance);
+        }
+
+        internal static bool IsFullscreenLayout(Rectangle frame, Rectangle client, Rectangle screen, bool zoomedWithCaption, int tolerance)
+        {
+            return CoversScreen(client, screen, tolerance) || (!zoomedWithCaption && CoversScreen(frame, screen, tolerance));
+        }
+
+        private static bool CoversScreen(Rectangle bounds, Rectangle screen, int tolerance)
+        {
+            return bounds.Width > 0 && bounds.Height > 0 &&
+                bounds.Left <= screen.Left + tolerance && bounds.Top <= screen.Top + tolerance &&
+                bounds.Right >= screen.Right - tolerance && bounds.Bottom >= screen.Bottom - tolerance;
         }
 
         internal int? FindAutomationAnchor()
@@ -419,13 +471,23 @@ namespace G502Battery
             internal Rectangle ToRectangle() { return Rectangle.FromLTRB(Left, Top, Right, Bottom); }
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePoint { internal int X, Y; }
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string title);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect rectangle);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rect rectangle);
+        [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window, ref NativePoint point);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr window, int index);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int capacity);
+        [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Rect value, int size);
+        [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
     }
 }
